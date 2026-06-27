@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>STLTECH.NS — Live Trading Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f0; color: #1a1a1a; padding: 20px; }
+  h1 { font-size: 18px; font-weight: 500; margin-bottom: 4px; }
+  .header { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
+  .btn-run { margin-left: auto; background: #1a1a1a; color: #fff; border: none; border-radius: 8px; padding: 8px 20px; font-size: 13px; font-weight: 500; cursor: pointer; display: flex; align-items: center; gap: 6px; transition: opacity 0.2s; }
+  .btn-run:hover { opacity: 0.8; }
+  .btn-run:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-run.running { background: #e24b4a; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #e24b4a; animation: pulse 1s ease-in-out infinite; }
+  .dot.connected { background: #378add; }
+  .dot.done { background: #1d9e75; animation: none; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+  #statusMsg { font-size: 13px; color: #666; }
+  .grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-bottom: 16px; }
+  .card { background: #fff; border-radius: 8px; padding: 12px 16px; border: 1px solid #e8e8e4; }
+  .lbl { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px; }
+  .val { font-size: 20px; font-weight: 500; }
+  .sub { font-size: 11px; color: #888; margin-top: 3px; }
+  .gain { color: #1d9e75; } .loss { color: #e24b4a; } .muted { color: #888; }
+  .epoch-bg { height: 5px; background: #eee; border-radius: 3px; margin-top: 6px; }
+  .epoch-fill { height: 100%; background: #378add; border-radius: 3px; transition: width 0.3s; width: 0; }
+  .charts-row { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .chart-box { background: #fff; border-radius: 8px; padding: 14px; border: 1px solid #e8e8e4; }
+  .chart-title { font-size: 12px; font-weight: 500; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+  .legend { display: flex; gap: 12px; font-size: 11px; color: #888; }
+  .legend span { display: flex; align-items: center; gap: 4px; }
+  .legend-line { width: 16px; height: 2px; }
+  .log-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; padding: 6px 0; border-bottom: 1px solid #f0f0ee; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 6px; }
+  .buy  { background: #e1f5ee; color: #0f6e56; }
+  .sell { background: #fcebeb; color: #a32d2d; }
+  .hold { background: #f0f0ee; color: #888; }
+  .logs-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .log-box { background: #fff; border-radius: 8px; padding: 14px; border: 1px solid #e8e8e4; }
+  .log-container { height: 180px; overflow-y: auto; }
+  .empty { font-size: 12px; color: #aaa; text-align: center; padding: 20px 0; }
+  .sim-pips { display: flex; gap: 4px; margin-top: 14px; align-items: center; }
+  .pip { width: 12px; height: 12px; border-radius: 50%; background: #e0e0e0; }
+  .pip.active { background: #378add; }
+  .pip.gain { background: #1d9e75; }
+  .pip.loss { background: #e24b4a; }
+  .summary { margin-left: auto; font-size: 12px; color: #666; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="dot" id="dot"></div>
+  <div>
+    <h1>STLTECH.NS — Live LSTM Trading Simulation</h1>
+    <div id="statusMsg">Connecting to simulation server on localhost:5050...</div>
+  </div>
+  <div style="font-size:12px;color:#888;">Budget: ₹1,00,000 &nbsp;·&nbsp; 10 simulations &nbsp;·&nbsp; 300 epochs each</div>
+  <button class="btn-run" id="runBtn" onclick="runNow()">▶ Run now</button>
+</div>
+
+<div class="grid-5">
+  <div class="card"><div class="lbl">Simulation</div><div class="val" id="simNum">—/10</div><div class="sub" id="simSub">Waiting...</div></div>
+  <div class="card"><div class="lbl">Epoch</div><div class="val" id="epochNum">—/300</div><div class="epoch-bg"><div class="epoch-fill" id="epochFill"></div></div></div>
+  <div class="card"><div class="lbl">Train accuracy</div><div class="val" id="trainAcc">—</div><div class="sub" id="trainLoss">loss: —</div></div>
+  <div class="card"><div class="lbl">Portfolio</div><div class="val" id="portVal">₹1,00,000</div><div class="sub" id="pnlSub">P&L: ₹0</div></div>
+  <div class="card"><div class="lbl">Last signal</div><div class="val" id="lastSig" style="font-size:15px;margin-top:2px;"><span class="tag hold">HOLD</span></div><div class="sub" id="sigPrice">—</div></div>
+</div>
+
+<div class="charts-row">
+  <div class="chart-box">
+    <div class="chart-title">
+      Price vs Forecast
+      <div class="legend">
+        <span><div class="legend-line" style="background:#378add;"></div> Actual</span>
+        <span><div class="legend-line" style="background:#e24b4a;border-top:2px dashed #e24b4a;height:0;margin-top:1px;"></div> Forecast</span>
+        <span><div style="width:10px;height:10px;background:#1d9e75;border-radius:2px;"></div> Buy</span>
+        <span><div style="width:10px;height:10px;background:#e24b4a;border-radius:2px;"></div> Sell</span>
+      </div>
+    </div>
+    <div style="position:relative;height:200px;"><canvas id="priceChart"></canvas></div>
+  </div>
+  <div class="chart-box">
+    <div class="chart-title">Portfolio value</div>
+    <div style="position:relative;height:200px;"><canvas id="portChart"></canvas></div>
+  </div>
+</div>
+
+<div class="logs-row">
+  <div class="log-box">
+    <div class="chart-title">Trade log <span id="tradeCount" style="font-weight:400;color:#888;">(0 trades)</span></div>
+    <div class="log-container" id="tradeLog"><div class="empty">Waiting for first trade signal...</div></div>
+  </div>
+  <div class="log-box">
+    <div class="chart-title">Simulation results</div>
+    <div class="log-container" id="simResults"><div class="empty">No simulations complete yet...</div></div>
+  </div>
+</div>
+
+<div class="sim-pips">
+  <span style="font-size:11px;color:#888;">Simulations:</span>
+  <div id="pipsRow"></div>
+  <div class="summary" id="finalLine"></div>
+</div>
+
+<script>
+const BUDGET = 100000;
+let pc, sc;
+let pd=[], fd=[], bp=[], sp=[], pv=[], lbs=[];
+let trades=0, simsDone=0;
+
+function inr(n){ return '₹'+Math.round(n).toLocaleString('en-IN'); }
+
+function buildCharts(){
+  pc = new Chart(document.getElementById('priceChart'),{
+    type:'line',
+    data:{ labels:[], datasets:[
+      {label:'Actual', data:[], borderColor:'#378add', borderWidth:2, pointRadius:0, tension:0.3, fill:false},
+      {label:'Forecast', data:[], borderColor:'#e24b4a', borderWidth:1.5, borderDash:[4,3], pointRadius:0, tension:0.3, fill:false},
+      {label:'Buy', data:[], borderColor:'transparent', backgroundColor:'#1d9e75', pointBackgroundColor:'#1d9e75', pointRadius:8, pointStyle:'triangle', showLine:false},
+      {label:'Sell', data:[], borderColor:'transparent', backgroundColor:'#e24b4a', pointBackgroundColor:'#e24b4a', pointRadius:8, pointStyle:'rectRot', showLine:false}
+    ]},
+    options:{ responsive:true, maintainAspectRatio:false, animation:{duration:100},
+      plugins:{legend:{display:false}, tooltip:{callbacks:{label:c=>'₹'+Math.round(c.raw)}}},
+      scales:{ x:{ticks:{font:{size:10}}, grid:{display:false}}, y:{ticks:{font:{size:10}, callback:v=>'₹'+Math.round(v)}, grid:{color:'#f0f0ee'}} }
+    }
+  });
+  sc = new Chart(document.getElementById('portChart'),{
+    type:'line',
+    data:{ labels:[], datasets:[{label:'Portfolio', data:[BUDGET], borderColor:'#1d9e75', borderWidth:2, pointRadius:0, tension:0.3, fill:true, backgroundColor:'rgba(29,158,117,0.07)'}]},
+    options:{ responsive:true, maintainAspectRatio:false, animation:{duration:100},
+      plugins:{legend:{display:false}},
+      scales:{ x:{display:false}, y:{ticks:{font:{size:10}, callback:v=>'₹'+Math.round(v/1000)+'k'}, grid:{color:'#f0f0ee'}} }
+    }
+  });
+}
+
+function resetCharts(){
+  pd=[];fd=[];bp=[];sp=[];pv=[BUDGET];lbs=[];
+  pc.data.labels=[];pc.data.datasets.forEach(d=>d.data=[]);
+  sc.data.labels=[];sc.data.datasets[0].data=[BUDGET];
+  pc.update('none'); sc.update('none');
+  trades=0; document.getElementById('tradeCount').textContent='(0 trades)';
+  document.getElementById('tradeLog').innerHTML='<div class="empty">Waiting for trades...</div>';
+}
+
+function pip(sim, state){
+  const row=document.getElementById('pipsRow');
+  while(row.children.length<10){ const p=document.createElement('div'); p.className='pip'; p.style.marginRight='4px'; row.appendChild(p); }
+  row.children[sim-1].className='pip '+(state==='active'?'active':state==='gain'?'gain':'loss');
+}
+
+function handle(evt){
+  const {type,data}=evt;
+
+  if(type==='status'){
+    document.getElementById('statusMsg').textContent=data.msg;
+    document.getElementById('dot').className='dot connected';
+  }
+
+  if(type==='sim_start'){
+    document.getElementById('simNum').textContent=`${data.sim}/10`;
+    document.getElementById('simSub').textContent='Training...';
+    document.getElementById('epochNum').textContent='0/300';
+    document.getElementById('epochFill').style.width='0%';
+    document.getElementById('statusMsg').textContent=`Sim ${data.sim}/10 — training LSTM (300 epochs)...`;
+    pip(data.sim,'active'); resetCharts();
+  }
+
+  if(type==='epoch'){
+    document.getElementById('epochNum').textContent=`${data.ep}/300`;
+    document.getElementById('epochFill').style.width=Math.round((data.ep/300)*100)+'%';
+    document.getElementById('trainAcc').textContent=data.acc.toFixed(1)+'%';
+    document.getElementById('trainLoss').textContent='loss: '+data.loss.toFixed(5);
+  }
+
+  if(type==='trade_day'){
+    const d=data;
+    lbs.push('D'+(d.day+1)); pd.push(d.price); fd.push(d.forecast);
+    bp.push(d.signal==='BUY'?d.price:null);
+    sp.push(d.signal==='SELL'?d.price:null);
+    pv.push(d.port_val);
+    pc.data.labels=lbs; pc.data.datasets[0].data=pd; pc.data.datasets[1].data=fd;
+    pc.data.datasets[2].data=bp; pc.data.datasets[3].data=sp; pc.update('none');
+    sc.data.labels=lbs; sc.data.datasets[0].data=pv; sc.update('none');
+
+    const pnl=d.port_val-BUDGET, pct=(pnl/BUDGET)*100;
+    const pEl=document.getElementById('portVal');
+    pEl.textContent=inr(d.port_val); pEl.className='val '+(pnl>=0?'gain':'loss');
+    document.getElementById('pnlSub').textContent=`P&L: ${pnl>=0?'+':''}${inr(pnl)} (${pnl>=0?'+':''}${pct.toFixed(2)}%)`;
+    document.getElementById('sigPrice').textContent=`actual ₹${d.price} · forecast ₹${d.forecast}`;
+
+    if(d.signal!=='HOLD'){
+      const cls=d.signal==='BUY'?'buy':'sell';
+      document.getElementById('lastSig').innerHTML=`<span class="tag ${cls}">${d.signal}</span>`;
+      trades++; document.getElementById('tradeCount').textContent=`(${trades} trades)`;
+      const log=document.getElementById('tradeLog');
+      if(log.children[0]?.className==='empty') log.innerHTML='';
+      const row=document.createElement('div'); row.className='log-row';
+      row.innerHTML=`<span><span class="tag ${cls}">${d.signal}</span><span style="margin-left:8px;color:#888;">Sim${d.sim}·D${d.day+1}</span></span><span style="color:#888;">@ ₹${d.price}</span><span style="color:#378add;">↑₹${d.forecast}</span><span class="${pnl>=0?'gain':'loss'}">${inr(d.port_val)}</span>`;
+      log.insertBefore(row, log.firstChild);
+    } else {
+      document.getElementById('lastSig').innerHTML='<span class="tag hold">HOLD</span>';
+    }
+  }
+
+  if(type==='sim_done'){
+    simsDone++;
+    pip(data.sim, data.pnl>=0?'gain':'loss');
+    const res=document.getElementById('simResults');
+    if(res.children[0]?.className==='empty') res.innerHTML='';
+    const row=document.createElement('div'); row.className='log-row';
+    row.innerHTML=`<b>Sim ${data.sim}</b><span class="muted">${data.acc.toFixed(2)}% acc</span><span class="muted">${data.trades} trades</span><span class="${data.pnl>=0?'gain':'loss'}">${data.pnl>=0?'+':''}${inr(data.pnl)}</span>`;
+    res.insertBefore(row, res.firstChild);
+  }
+
+  if(type==='final'){
+    document.getElementById('dot').className='dot done';
+    document.getElementById('statusMsg').textContent='All 10 simulations complete!';
+    document.getElementById('finalLine').innerHTML=`Mean accuracy: <b>${data.mean_acc}%</b> &nbsp;·&nbsp; Mean P&L: <b class="${data.mean_pnl>=0?'gain':'loss'}">${data.mean_pnl>=0?'+':''}${inr(data.mean_pnl)}</b>`;
+  }
+
+  if(type==='error'){
+    document.getElementById('dot').className='dot';
+    document.getElementById('statusMsg').textContent='Error: '+data.msg;
+  }
+}
+
+function runNow() {
+  const btn = document.getElementById('runBtn');
+  btn.disabled = true;
+  btn.textContent = '⏳ Starting...';
+  btn.classList.add('running');
+  // reset UI
+  document.getElementById('simNum').textContent = '—/10';
+  document.getElementById('epochNum').textContent = '—/300';
+  document.getElementById('epochFill').style.width = '0%';
+  document.getElementById('trainAcc').textContent = '—';
+  document.getElementById('trainLoss').textContent = 'loss: —';
+  document.getElementById('portVal').textContent = '₹1,00,000';
+  document.getElementById('portVal').className = 'val';
+  document.getElementById('pnlSub').textContent = 'P&L: ₹0';
+  document.getElementById('lastSig').innerHTML = '<span class="tag hold">HOLD</span>';
+  document.getElementById('sigPrice').textContent = '—';
+  document.getElementById('tradeLog').innerHTML = '<div class="empty">Waiting for first trade signal...</div>';
+  document.getElementById('simResults').innerHTML = '<div class="empty">No simulations complete yet...</div>';
+  document.getElementById('tradeCount').textContent = '(0 trades)';
+  document.getElementById('pipsRow').innerHTML = '';
+  document.getElementById('finalLine').innerHTML = '';
+  trades = 0; simsDone = 0;
+
+  fetch('http://localhost:5050/restart', { method: 'POST' })
+    .then(r => r.json())
+    .then(() => {
+      btn.textContent = '⏹ Running...';
+      document.getElementById('statusMsg').textContent = 'Simulation restarted — connecting...';
+      // reconnect SSE
+      if (window._es) { window._es.close(); }
+      setTimeout(connect, 500);
+    })
+    .catch(() => {
+      btn.disabled = false;
+      btn.textContent = '▶ Run now';
+      btn.classList.remove('running');
+      document.getElementById('statusMsg').textContent = 'Error: could not reach server on localhost:5050';
+    });
+}
+
+function enableRunBtn() {
+  const btn = document.getElementById('runBtn');
+  btn.disabled = false;
+  btn.textContent = '▶ Run now';
+  btn.classList.remove('running');
+}
+
+buildCharts();
+
+function connect(){
+  if (window._es) { window._es.close(); }
+  const es = new EventSource('http://localhost:5050/stream');
+  window._es = es;
+  es.onopen = () => {
+    document.getElementById('dot').className='dot connected';
+    document.getElementById('statusMsg').textContent='Connected — simulation running...';
+  };
+  es.onmessage = e => {
+    try {
+      const evt = JSON.parse(e.data);
+      handle(evt);
+      if (evt.type === 'final' || evt.type === 'error') enableRunBtn();
+    } catch(err) {}
+  };
+  es.onerror = () => {
+    document.getElementById('statusMsg').textContent='Reconnecting...';
+    es.close(); setTimeout(connect, 2000);
+  };
+}
+connect();
+</script>
+</body>
+</html>
